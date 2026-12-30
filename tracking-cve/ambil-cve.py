@@ -304,13 +304,26 @@ def baris_osv_paket(paths, cache_dir, offline, max_detail):
     # versi perbaikan untuk ekosistem+paket yang cocok. Tanpa detail,
     # baris Ubuntu/Debian yang fix-nya belum ada (deferred/ignored)
     # tidak bisa dibedakan dari patch yang tinggal dipasang.
-    def tahun(vid):
-        m = re.search(r"(\d{4})", vid)
-        return int(m.group(1)) if m else 0
+    def prioritas_detail(vid):
+        # CVE terbaru dulu (tahun lalu nomor terbesar). ID advisory
+        # non-CVE seperti USN-9214-1 tidak boleh terbaca sebagai
+        # "tahun 9214" dan menghabiskan jatah detail; baris USN umumnya
+        # duplikat baris CVE untuk paket yang sama, jadi dicek terakhir.
+        m = re.match(r"(?:[A-Z]+-)?CVE-(\d{4})-(\d+)", vid)
+        if m:
+            return (0, -int(m.group(1)), -int(m.group(2)), vid)
+        return (1, 0, 0, vid)
     # Detail dibatasi supaya cek sekali jalan tetap cepat; yang terbaru
-    # didahulukan, sisanya tetap affected_osv dengan catatan belum dicek.
-    perlu = sorted({b["cve_id"] for b in baris},
-                   key=lambda v: (-tahun(v), v))[:max_detail]
+    # didahulukan. Sisanya ditandai affected_osv_unchecked, BUKAN
+    # affected_pending: tanpa detail kita belum tahu ada versi
+    # perbaikan atau tidak, jadi tidak boleh dilabeli patch tersedia.
+    semua_id = {b["cve_id"] for b in baris}
+    perlu = sorted(semua_id, key=prioritas_detail)[:max_detail]
+    if len(semua_id) > len(perlu):
+        print(f"OSV detail: dicek {len(perlu)} dari {len(semua_id)} ID "
+              f"unik (batas --max-osv-alias {max_detail}); sisanya "
+              f"berstatus affected_unchecked, naikkan batasnya untuk "
+              f"cek penuh", file=sys.stderr)
     detail_map = {}
     if perlu:
         def ambil_detail(vid):
@@ -349,6 +362,7 @@ def baris_osv_paket(paths, cache_dir, offline, max_detail):
             b["catatan"] += f"; advisory {vid}"
             b["cve_id"] = m.group(0).upper()
         if not detail:
+            b["status_hint"] = "affected_osv_unchecked"
             b["catatan"] += "; detail OSV belum dicek (batas --max-osv-alias)"
             continue
         alias = [a.upper() for a in detail.get("aliases") or []

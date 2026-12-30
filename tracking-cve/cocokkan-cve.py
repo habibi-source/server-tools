@@ -215,6 +215,13 @@ def main():
                               "rentan dan versi perbaikan tersedia")
                     if not versi:
                         versi = rentang
+                elif (cve.get("status_hint") or "").strip() == "affected_osv_unchecked":
+                    status = "affected_unchecked"
+                    alasan = ("OSV menyebut versi terpasang rentan, tapi "
+                              "detailnya belum dicek (batas --max-osv-alias); "
+                              "belum diketahui ada versi perbaikan atau tidak")
+                    if not versi:
+                        versi = rentang
                 elif (cve.get("status_hint") or "").strip() == "affected_osv_no_fix":
                     status = "affected_no_fix"
                     alasan = ("OSV menyebut versi terpasang rentan, tapi "
@@ -267,7 +274,8 @@ def main():
     total = sum(ringkas.values())
     print(f"{args.output}: {total} baris "
           f"({len(daftar_cve)} CVE x {len(server)} server)")
-    for status in ("affected_pending", "affected_no_fix", "unknown",
+    for status in ("affected_pending", "affected_no_fix",
+                   "affected_unchecked", "unknown",
                    "patched_livepatch",
                    "not_affected", "not_related"):
         if ringkas.get(status):

@@ -56,6 +56,9 @@ def main():
                     help="hanya pakai cache sumber CVE, tanpa jaringan")
     ap.add_argument("--max-nvd", type=int, default=100)
     ap.add_argument("--max-osv", type=int, default=500)
+    ap.add_argument("--max-osv-alias", type=int, default=300,
+                    help="maks detail OSV per ID unik; naikkan untuk cek "
+                         "penuh, sisanya berstatus affected_unchecked")
     args = ap.parse_args()
 
     inventaris = list(args.inventaris)
@@ -82,7 +85,9 @@ def main():
     cmd = ambil + inventaris + ["-o", str(daftar),
                                 "--cache-dir", args.cache_dir,
                                 "--max-nvd", str(args.max_nvd),
-                                "--max-osv", str(args.max_osv)]
+                                "--max-osv", str(args.max_osv),
+                                "--max-osv-alias",
+                                str(args.max_osv_alias)]
     if args.manual:
         cmd += ["--manual", args.manual]
     if args.offline:
