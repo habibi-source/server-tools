@@ -322,12 +322,15 @@ def baris_osv_paket(paths, cache_dir, offline, max_detail):
                 # pangkasnya saja supaya cache tidak membengkak ratusan MB.
                 pangkas = {k: detail.get(k) for k in
                            ("id", "aliases", "severity")}
+                eco_query = {b.get("_ekosistem") for b in baris}
+                def relevan(a):
+                    eco = str((a.get("package") or {}).get("ecosystem", ""))
+                    return any(eco == q or (":" not in str(q)
+                                            and eco.startswith(str(q) + ":"))
+                               for q in eco_query)
                 pangkas["affected"] = [
-                    a for a in detail.get("affected") or []
-                    if str((a.get("package") or {}).get("ecosystem", ""))
-                    .split(":")[0] in ("Debian", "Ubuntu", "Alpine",
-                                       "AlmaLinux", "Rocky Linux",
-                                       "openSUSE", "Mageia", "Azure Linux")]
+                    {"package": a.get("package"), "ranges": a.get("ranges")}
+                    for a in detail.get("affected") or [] if relevan(a)]
                 try:
                     cache_path.write_text(json.dumps(pangkas),
                                           encoding="utf-8")
