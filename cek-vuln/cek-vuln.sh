@@ -68,11 +68,11 @@ unduh tracking-cve/tracking-cve.py "$TMP/tracking-cve.py"
 mkdir -p "$OUT"
 cd "$OUT"
 echo "Mengumpulkan inventaris server ini..."
-python3 "$TMP/cek-inventory.py"
+python3 "$TMP/cek-inventory.py" </dev/null
 echo "Mencocokkan dengan advisory vendor/distro + OSV + NVD + KEV..."
 python3 "$TMP/tracking-cve.py" inventaris-*.txt \
   --max-nvd "$MAX_NVD" --max-osv "$MAX_OSV" \
-  --cache-dir .cache-ambil-cve
+  --cache-dir .cache-ambil-cve </dev/null
 
 python3 - <<'PY'
 import csv
@@ -82,7 +82,8 @@ rows = list(csv.DictReader(open("checklist-cve.csv", encoding="utf-8")))
 hitung = Counter(r["status_awal"] for r in rows)
 print()
 print("=== Ringkasan cek-vuln ===")
-for status in ("affected_pending", "patched_livepatch", "unknown",
+for status in ("affected_pending", "affected_no_fix",
+               "patched_livepatch", "unknown",
                "not_affected", "not_related"):
     if hitung.get(status):
         print(f"  {status}: {hitung[status]}")

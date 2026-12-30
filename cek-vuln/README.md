@@ -24,9 +24,14 @@ Yang terjadi di belakang:
    `hasil-cek-vuln/daftar-cve.csv`.
 
 Distro yang tercek per paket lewat OSV: Debian, Ubuntu, Alpine,
-AlmaLinux, Rocky Linux, Arch. Distro keluarga RHEL lain termasuk
+AlmaLinux, Rocky Linux, openSUSE, Mageia, Azure Linux, dan keluarga
+RHEL lewat ekosistem AlmaLinux. Turunan Debian/Ubuntu tanpa ekosistem
+sendiri seperti Kali dan Mint memakai ekosistem induk generik sebagai
+pendekatan, jadi hasilnya triase kasar yang perlu diverifikasi.
 CloudLinux dan Virtuozzo tercek lewat advisory vendor (updateinfo/
-KernelCare). Panel seperti DirectAdmin/Virtualizor belum punya
+KernelCare). Status `affected_no_fix` berarti OSV menyebut versi
+terpasang rentan tetapi belum ada versi perbaikan untuk ekosistem
+itu (deferred/ignored/belum dirilis distro). Panel seperti DirectAdmin/Virtualizor belum punya
 sumber advisory otomatis; itu jalur CSV manual di `tracking-cve`.
 
 Privasi: inventaris lengkap tetap di server ini. Yang keluar hanya

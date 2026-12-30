@@ -124,6 +124,10 @@ def kumpulkan_komponen(data):
             versi = node.get("version") or node.get("versi")
             if nama and versi:
                 simpan(nama, versi)
+            sumber_pkg = node.get("source")
+            if sumber_pkg and versi:
+                # Nama source package (dipakai OSV Debian/Ubuntu).
+                simpan(str(sumber_pkg).split()[0], versi)
             for k, v in node.items():
                 if isinstance(v, (str, int, float)):
                     # Hanya simpan kalau nilainya tampak seperti versi,
@@ -166,8 +170,8 @@ def main():
     with open(args.cve, newline="", encoding="utf-8-sig") as f:
         daftar_cve = [r for r in csv.DictReader(f) if (r.get("cve_id") or "").strip()]
     if not daftar_cve:
-        print("Daftar CVE kosong.", file=sys.stderr)
-        return 1
+        print("Daftar CVE kosong, checklist ditulis kosong. "
+              "Ini bukan bukti server aman.", file=sys.stderr)
 
     server = []
     for path in args.inventaris:
@@ -205,6 +209,19 @@ def main():
                     status = "patched_livepatch"
                     alasan = ("tercatat sudah dipatch KernelCare; verifikasi "
                               "patch level aktif sebelum completed")
+                elif (cve.get("status_hint") or "").strip() == "affected_osv":
+                    status = "affected_pending"
+                    alasan = ("OSV ekosistem distro menyebut versi terpasang "
+                              "rentan dan versi perbaikan tersedia")
+                    if not versi:
+                        versi = rentang
+                elif (cve.get("status_hint") or "").strip() == "affected_osv_no_fix":
+                    status = "affected_no_fix"
+                    alasan = ("OSV menyebut versi terpasang rentan, tapi "
+                              "belum ada versi perbaikan untuk ekosistem "
+                              "ini (deferred/ignored/belum dirilis)")
+                    if not versi:
+                        versi = rentang
                 elif sumber.endswith("updateinfo") or sumber in ("dnf cache", "yum cache"):
                     # Advisory distro: paket perbaikan belum terpasang di
                     # server ini, ini penentu utama (backport terhitung).
@@ -250,7 +267,8 @@ def main():
     total = sum(ringkas.values())
     print(f"{args.output}: {total} baris "
           f"({len(daftar_cve)} CVE x {len(server)} server)")
-    for status in ("affected_pending", "unknown", "patched_livepatch",
+    for status in ("affected_pending", "affected_no_fix", "unknown",
+                   "patched_livepatch",
                    "not_affected", "not_related"):
         if ringkas.get(status):
             print(f"  {status}: {ringkas[status]}")

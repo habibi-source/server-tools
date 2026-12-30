@@ -164,13 +164,18 @@ def ekosistem_osv(data):
     """Nama ekosistem OSV dari os-release, atau None bila tidak dikenal.
 
     CloudLinux/Virtuozzo tidak ada di OSV; untuk mereka sumber vendor
-    (updateinfo/KernelCare) yang berlaku.
+    (updateinfo/KernelCare) yang berlaku. Turunan Debian/Ubuntu tanpa
+    ekosistem sendiri (Kali, Mint, dll) memakai ekosistem induk generik
+    "Debian"/"Ubuntu" sebagai pendekatan: hasilnya triase, bukan vonis,
+    karena versi paket turunan bisa beda dari rilis induknya.
     """
     rel = ((data.get("os") or {}).get("os_release") or {})
     id_ = str(rel.get("ID", "")).strip('"').lower()
+    like = str(rel.get("ID_LIKE", "")).strip('"').lower().split()
     ver = str(rel.get("VERSION_ID", "")).strip('"')
+    mayor = ver.split(".")[0] if ver else ""
     if id_ == "debian" and ver:
-        return f"Debian:{ver.split('.')[0]}"
+        return f"Debian:{mayor}"
     if id_ == "ubuntu" and ver:
         # Rilis LTS Ubuntu: tahun genap bulan .04
         try:
@@ -182,13 +187,27 @@ def ekosistem_osv(data):
     if id_ == "alpine" and ver:
         return "Alpine:v" + ".".join(ver.split(".")[:2])
     if id_ == "almalinux" and ver:
-        return f"AlmaLinux:{ver.split('.')[0]}"
+        return f"AlmaLinux:{mayor}"
     if id_ == "rocky" and ver:
-        return f"Rocky Linux:{ver.split('.')[0]}"
-    if id_ in ("arch", "archlinux"):
-        return "Arch Linux"
+        return f"Rocky Linux:{mayor}"
+    if id_ in ("rhel", "centos", "ol", "oracle") and ver:
+        # Keluarga RHEL dinilai lewat ekosistem AlmaLinux (build sama).
+        return f"AlmaLinux:{mayor}"
+    if id_ == "opensuse-tumbleweed":
+        return "openSUSE:Tumbleweed"
+    if id_ == "opensuse-leap" and ver:
+        return f"openSUSE:Leap:{ver}"
+    if id_ == "mageia" and ver:
+        return f"Mageia:{mayor}"
+    if id_ == "azurelinux" and ver:
+        return f"Azure Linux:{mayor}"
+    if "ubuntu" in like:
+        return "Ubuntu"
+    if "debian" in like:
+        return "Debian"
+    if any(x in like for x in ("rhel", "centos")) and ver:
+        return f"AlmaLinux:{mayor}"
     return None
-
 
 def post_json(url, payload, cache_path, offline, timeout=120):
     if cache_path and cache_path.exists():
@@ -279,28 +298,92 @@ def baris_osv_paket(paths, cache_dir, offline, max_detail):
                         "versi_rentan": versi, "severity": "",
                         "advisory": f"https://osv.dev/vulnerability/{vid}",
                         "sumber": f"osv:{ekosistem}", "versi_perbaikan": "",
-                        "status_hint": "", "catatan": catatan})
-    # ID advisory distro (USN/ALSA/DSA) -> alias CVE, paralel biar cepat.
-    perlu = sorted({b["cve_id"] for b in baris
-                    if not CVE_RE.fullmatch(b["cve_id"])})[:max_detail]
+                        "status_hint": "affected_osv", "catatan": catatan,
+                        "_ekosistem": ekosistem})
+    # Detail OSV per ID unik (paralel): alias CVE, severity distro, dan
+    # versi perbaikan untuk ekosistem+paket yang cocok. Tanpa detail,
+    # baris Ubuntu/Debian yang fix-nya belum ada (deferred/ignored)
+    # tidak bisa dibedakan dari patch yang tinggal dipasang.
+    def tahun(vid):
+        m = re.search(r"(\d{4})", vid)
+        return int(m.group(1)) if m else 0
+    # Detail dibatasi supaya cek sekali jalan tetap cepat; yang terbaru
+    # didahulukan, sisanya tetap affected_osv dengan catatan belum dicek.
+    perlu = sorted({b["cve_id"] for b in baris},
+                   key=lambda v: (-tahun(v), v))[:max_detail]
+    detail_map = {}
     if perlu:
-        def resolve(vid):
-            detail, _ = ambil_json(
-                OSV_URL.format(vid),
-                cache_dir / f"osv-id-{vid}.json" if cache_dir else None,
-                offline)
-            alias = [a.upper() for a in (detail or {}).get("aliases") or []
-                     if CVE_RE.fullmatch(str(a).upper())]
-            return vid, alias[0] if alias else None
-        with ThreadPoolExecutor(max_workers=10) as ex:
-            peta = dict(ex.map(resolve, perlu))
-        for b in baris:
-            cve = peta.get(b["cve_id"])
-            if cve:
-                b["catatan"] += f"; advisory {b['cve_id']}"
-                b["cve_id"] = cve
+        def ambil_detail(vid):
+            cache_path = (cache_dir / f"osv-id-{vid}.json"
+                          if cache_dir else None)
+            detail, _ = ambil_json(OSV_URL.format(vid), cache_path, offline)
+            if detail and cache_path and cache_path.exists():
+                # Detail OSV mentah besar (semua ekosistem); simpan versi
+                # pangkasnya saja supaya cache tidak membengkak ratusan MB.
+                pangkas = {k: detail.get(k) for k in
+                           ("id", "aliases", "severity")}
+                pangkas["affected"] = [
+                    a for a in detail.get("affected") or []
+                    if str((a.get("package") or {}).get("ecosystem", ""))
+                    .split(":")[0] in ("Debian", "Ubuntu", "Alpine",
+                                       "AlmaLinux", "Rocky Linux",
+                                       "openSUSE", "Mageia", "Azure Linux")]
+                try:
+                    cache_path.write_text(json.dumps(pangkas),
+                                          encoding="utf-8")
+                except OSError:
+                    pass
+                detail = pangkas
+            return vid, detail
+        with ThreadPoolExecutor(max_workers=16) as ex:
+            detail_map = dict(ex.map(ambil_detail, perlu))
+    for b in baris:
+        vid = b["cve_id"]
+        detail = detail_map.get(vid)
+        # UBUNTU-CVE-2025-1234 -> CVE-2025-1234 tanpa perlu alias.
+        m = CVE_RE.search(vid)
+        if m and not CVE_RE.fullmatch(vid):
+            b["catatan"] += f"; advisory {vid}"
+            b["cve_id"] = m.group(0).upper()
+        if not detail:
+            b["catatan"] += "; detail OSV belum dicek (batas --max-osv-alias)"
+            continue
+        alias = [a.upper() for a in detail.get("aliases") or []
+                 if CVE_RE.fullmatch(str(a).upper())]
+        if alias and not CVE_RE.fullmatch(b["cve_id"]):
+            b["catatan"] += f"; advisory {vid}"
+            b["cve_id"] = alias[0]
+        for sev in detail.get("severity") or []:
+            skor = str(sev.get("score", ""))
+            if sev.get("type") not in ("CVSS_V2", "CVSS_V3", "CVSS_V4") \
+                    and skor and not skor.startswith("CVSS:"):
+                b["severity"] = skor
+                break
+        fixed = []
+        for aff in detail.get("affected") or []:
+            pkg = aff.get("package") or {}
+            eco_detail = str(pkg.get("ecosystem", ""))
+            eco_query = str(b.get("_ekosistem", ""))
+            if eco_detail != eco_query and not (
+                    ":" not in eco_query
+                    and eco_detail.startswith(eco_query + ":")):
+                continue
+            if pkg.get("name") != b["component"]:
+                continue
+            for rentang in aff.get("ranges") or []:
+                for ev in rentang.get("events") or []:
+                    if ev.get("fixed"):
+                        fixed.append(str(ev["fixed"]))
+        if fixed:
+            b["versi_perbaikan"] = ";".join(sorted(set(fixed)))
+        else:
+            # OSV menyebut rentan tapi belum ada versi perbaikan untuk
+            # ekosistem ini: deferred/ignored/belum dirilis distro.
+            b["status_hint"] = "affected_osv_no_fix"
+            b["catatan"] += "; belum ada versi perbaikan di OSV untuk ekosistem ini"
+    for b in baris:
+        b.pop("_ekosistem", None)
     return baris
-
 
 def enrichment_nvd(cve, cache_dir, offline, api_key):
     path = cache_dir / f"nvd-{cve}.json" if cache_dir else None
@@ -362,7 +445,8 @@ def main():
     ap.add_argument("--max-osv", type=int, default=500,
                     help="maks enrichment OSV per CVE (0 = lewati)")
     ap.add_argument("--max-osv-alias", type=int, default=300,
-                    help="maks ID advisory distro yang dicari alias CVE-nya")
+                    help="maks detail OSV per ID unik untuk alias CVE, "
+                         "severity, dan versi perbaikan")
     ap.add_argument("-o", "--output", default="daftar-cve.csv")
     args = ap.parse_args()
     sumber = {s.strip().lower() for s in args.sumber.split(",") if s.strip()}
@@ -390,9 +474,13 @@ def main():
                     r.setdefault("sumber", "manual")
                     baris.append(r)
     if not baris:
-        print("Tidak ada CVE dari sumber mana pun. Beri file inventaris, "
-              "--cve-id, atau --manual.", file=sys.stderr)
-        return 1
+        print("Tidak ada CVE dari sumber mana pun untuk inventaris ini. "
+              "Distro mungkin tidak dikenal OSV dan tidak punya cache "
+              "updateinfo; ini bukan bukti server aman.", file=sys.stderr)
+        with open(args.output, "w", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=KOLOM).writeheader()
+        print(f"{args.output}: 0 baris")
+        return 0
 
     # Dedupe persis sama, pertahankan urutan.
     terlihat, unik = set(), []
