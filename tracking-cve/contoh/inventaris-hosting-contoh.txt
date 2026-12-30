@@ -1,0 +1,1 @@
+{"asset":{"role":"shared-hosting","server_id":"hosting-contoh"},"packages":[{"name":"curl","version":"7.76.1-26.el9"}],"software":{"nginx":"1.24.0","openssl":"3.0.7"}}

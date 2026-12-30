@@ -1,0 +1,7 @@
+cve_id,server,component,versi_terdeteksi,versi_rentan,severity,kev,status_awal,alasan,advisory,tindakan,penanggung_jawab,due_date,verifikasi,catatan
+CVE-CONTOH-0001,hosting-contoh,openssl,3.0.7,<3.0.8,high,,affected_pending,versi masuk rentang rentan; cek advisory distro/backport sebelum vonis akhir,,,,,,
+CVE-CONTOH-0001,node-contoh,openssl,3.2.1,<3.0.8,high,,not_affected,versi di luar rentang rentan,,,,,,
+CVE-CONTOH-0002,hosting-contoh,nginx,1.24.0,<1.25.0,medium,,affected_pending,versi masuk rentang rentan; cek advisory distro/backport sebelum vonis akhir,,,,,,
+CVE-CONTOH-0002,node-contoh,nginx,,<1.25.0,medium,,not_related,komponen tidak ada di inventaris,,,,,,
+CVE-CONTOH-0003,hosting-contoh,directadmin,,,critical,,not_related,komponen tidak ada di inventaris,,,,,,
+CVE-CONTOH-0003,node-contoh,directadmin,,,critical,,not_related,komponen tidak ada di inventaris,,,,,,

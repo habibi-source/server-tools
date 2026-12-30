@@ -1,0 +1,1 @@
+{"asset":{"role":"nat-vps-node","server_id":"node-contoh"},"packages":[],"software":{"haproxy":"2.4.22","openssl":"3.2.1"}}
