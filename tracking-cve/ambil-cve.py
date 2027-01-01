@@ -56,15 +56,31 @@ KOLOM = ["cve_id", "server", "component", "versi_rentan", "severity",
          "cvss", "kev", "kev_due_date", "advisory", "sumber",
          "versi_perbaikan", "status_hint", "catatan"]
 
+# Kegagalan sumber KRITIS (penemuan CVE per paket via OSV querybatch dan
+# katalog KEV). Kalau ini tidak kosong, hasil tidak lengkap: daftar tetap
+# ditulis apa adanya, tapi exit code 2 supaya pipeline berhenti dan hasil
+# kosong/parsial tidak terbaca sebagai "server aman". Kegagalan enrichment
+# per CVE (detail OSV, NVD) tidak masuk sini: barisnya sudah jujur
+# berstatus affected_unchecked / tanpa CVSS.
+KEGAGALAN_KRITIS = []
 
-def ambil_json(url, cache_path, offline, headers=None, timeout=60):
-    """Ambil JSON dengan cache file. Return (data, dari_cache)."""
+
+def ambil_json(url, cache_path, offline, headers=None, timeout=60,
+               kritis=None):
+    """Ambil JSON dengan cache file. Return (data, dari_cache).
+
+    kritis: label sumber kritis, mis. "katalog KEV". Kegagalan ambil
+    (termasuk --offline tanpa cache) dicatat ke KEGAGALAN_KRITIS.
+    """
     if cache_path and cache_path.exists():
         try:
             return json.loads(cache_path.read_text(encoding="utf-8")), True
         except (OSError, json.JSONDecodeError):
             pass
     if offline:
+        if kritis:
+            KEGAGALAN_KRITIS.append(
+                f"{kritis}: mode --offline dan tidak ada di cache")
         return None, False
     req = urllib.request.Request(
         url, headers={"User-Agent": "ambil-cve/1.0", **(headers or {})})
@@ -80,9 +96,13 @@ def ambil_json(url, cache_path, offline, headers=None, timeout=60):
                 cache_path.write_text("{}", encoding="utf-8")
             return None, False
         print(f"  gagal ambil {url.split('?')[0]}: {e}", file=sys.stderr)
+        if kritis:
+            KEGAGALAN_KRITIS.append(f"{kritis}: {e}")
         return None, False
     except (urllib.error.URLError, OSError) as e:
         print(f"  gagal ambil {url.split('?')[0]}: {e}", file=sys.stderr)
+        if kritis:
+            KEGAGALAN_KRITIS.append(f"{kritis}: {e}")
         return None, False
     if cache_path:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,6 +110,8 @@ def ambil_json(url, cache_path, offline, headers=None, timeout=60):
     try:
         return json.loads(raw), False
     except json.JSONDecodeError:
+        if kritis:
+            KEGAGALAN_KRITIS.append(f"{kritis}: respons bukan JSON valid")
         return None, False
 
 
@@ -210,12 +232,18 @@ def ekosistem_osv(data):
     return None
 
 def post_json(url, payload, cache_path, offline, timeout=120):
+    # Hanya dipakai untuk OSV querybatch, sumber penemuan utama untuk
+    # distro tanpa updateinfo: kegagalannya selalu kritis, karena tanpa
+    # ini daftar CVE kosong bukan berarti tidak ada yang rentan.
     if cache_path and cache_path.exists():
         try:
             return json.loads(cache_path.read_text(encoding="utf-8")), True
         except (OSError, json.JSONDecodeError):
             pass
     if offline:
+        KEGAGALAN_KRITIS.append(
+            "OSV querybatch per paket: mode --offline dan tidak ada "
+            "di cache")
         return None, False
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
@@ -226,6 +254,7 @@ def post_json(url, payload, cache_path, offline, timeout=120):
             raw = r.read()
     except (urllib.error.URLError, OSError) as e:
         print(f"  gagal POST {url}: {e}", file=sys.stderr)
+        KEGAGALAN_KRITIS.append(f"OSV querybatch per paket: {e}")
         return None, False
     if cache_path:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -233,6 +262,8 @@ def post_json(url, payload, cache_path, offline, timeout=120):
     try:
         return json.loads(raw), False
     except json.JSONDecodeError:
+        KEGAGALAN_KRITIS.append(
+            "OSV querybatch per paket: respons bukan JSON valid")
         return None, False
 
 
@@ -363,7 +394,8 @@ def baris_osv_paket(paths, cache_dir, offline, max_detail):
             b["cve_id"] = m.group(0).upper()
         if not detail:
             b["status_hint"] = "affected_osv_unchecked"
-            b["catatan"] += "; detail OSV belum dicek (batas --max-osv-alias)"
+            b["catatan"] += ("; detail OSV belum dicek (batas "
+                             "--max-osv-alias atau gagal diambil)")
             continue
         alias = [a.upper() for a in detail.get("aliases") or []
                  if CVE_RE.fullmatch(str(a).upper())]
@@ -491,12 +523,22 @@ def main():
                     r.setdefault("sumber", "manual")
                     baris.append(r)
     if not baris:
-        print("Tidak ada CVE dari sumber mana pun untuk inventaris ini. "
-              "Distro mungkin tidak dikenal OSV dan tidak punya cache "
-              "updateinfo; ini bukan bukti server aman.", file=sys.stderr)
         with open(args.output, "w", newline="", encoding="utf-8") as f:
             csv.DictWriter(f, fieldnames=KOLOM).writeheader()
         print(f"{args.output}: 0 baris")
+        if KEGAGALAN_KRITIS:
+            # Kosong karena sumbernya gagal dihubungi, bukan karena
+            # tidak ada CVE. Gagal keras supaya tidak terbaca aman.
+            print("GAGAL: sumber CVE kritis tidak terhubung, hasil "
+                  "kosong ini BUKAN bukti server aman:", file=sys.stderr)
+            for gagal in KEGAGALAN_KRITIS:
+                print(f"  - {gagal}", file=sys.stderr)
+            print("Perbaiki koneksi ke sumber di atas lalu jalankan "
+                  "ulang.", file=sys.stderr)
+            return 2
+        print("Tidak ada CVE dari sumber mana pun untuk inventaris ini. "
+              "Distro mungkin tidak dikenal OSV dan tidak punya cache "
+              "updateinfo; ini bukan bukti server aman.", file=sys.stderr)
         return 0
 
     # Dedupe persis sama, pertahankan urutan.
@@ -514,7 +556,8 @@ def main():
     kev_map = {}
     if "kev" in sumber:
         data, _ = ambil_json(KEV_URL, cache_dir / "kev.json" if cache_dir
-                             else None, args.offline)
+                             else None, args.offline,
+                             kritis="katalog KEV CISA")
         for v in (data or {}).get("vulnerabilities", []):
             kev_map[v.get("cveID", "").upper()] = v
         print(f"KEV: {len(kev_map)} entri katalog", file=sys.stderr)
@@ -610,6 +653,18 @@ def main():
           f"{sum(1 for b in baris if b.get('kev'))} baris berflag KEV")
     for s, n in sorted(per_sumber.items()):
         print(f"  {s}: {n}")
+    if KEGAGALAN_KRITIS:
+        # Ada baris, tapi sebagian sumber kritis gagal: daftar ini
+        # parsial (mis. flag KEV kosong semua, atau satu server tidak
+        # tercek OSV). Tetap ditulis, tapi exit 2 supaya pipeline
+        # berhenti dan tidak menyajikan ringkasan seolah lengkap.
+        print("GAGAL SEBAGIAN: sumber CVE kritis tidak terhubung, "
+              "daftar di atas TIDAK lengkap:", file=sys.stderr)
+        for gagal in KEGAGALAN_KRITIS:
+            print(f"  - {gagal}", file=sys.stderr)
+        print("Perbaiki koneksi ke sumber di atas lalu jalankan ulang "
+              "untuk hasil lengkap.", file=sys.stderr)
+        return 2
     return 0
 
 
